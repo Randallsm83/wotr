@@ -96,13 +96,13 @@ export async function readBbConfig(
   );
   const blueprintMap = lookupBlueprintsMany(guidList.filter(Boolean));
 
-  // B2TL uses InGroup (number): 0=Normal, 1=Quick, 2=Important, 3=Long
+  // B2TL uses InGroup (number): 0=Unassigned (default, not a real group), 1=Quick, 2=Important, 3=Normal
   // InGroups (string array) is a cached label written by older app versions — NOT read by the game.
   // BubbleBuffs uses InGroup: 1=Short, 2=Normal, 3=Long
   function resolveGroup(b: any): string {
     const n: number = b.Value?.InGroup ?? 0;
     if (mod === "BuffIt2TheLimit") {
-      return n === 1 ? "Quick" : n === 2 ? "Important" : n === 3 ? "Long" : "Normal";
+      return n === 1 ? "Quick" : n === 2 ? "Important" : n === 3 ? "Normal" : "Unassigned";
     }
     // BubbleBuffs: 1=Short, 2=Normal, 3=Long
     return n === 1 ? "Short" : n === 3 ? "Long" : "Normal";
@@ -208,8 +208,8 @@ export function addBbBuff(
   }] : [];
 
   if (mod === "BuffIt2TheLimit") {
-    // B2TL numeric mapping: 0=Normal, 1=Quick, 2=Important, 3=Long
-    const b2tlGroup: Record<string, number> = { Normal: 0, Quick: 1, Important: 2, Long: 3 };
+    // B2TL numeric mapping: 0=Unassigned, 1=Quick, 2=Important, 3=Normal
+    const b2tlGroup: Record<string, number> = { Unassigned: 0, Quick: 1, Important: 2, Normal: 3 };
     const inGroupNum = b2tlGroup[entry.groupName] ?? 0;
     buffs.push({
       Key:   { Guid: formatGuid(normalizedGuid), MetamagicMask: 0, Archmage: false },

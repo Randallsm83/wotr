@@ -64,7 +64,7 @@ const client = Bun.spawn(["bunx", "vite", "--config", "vite.config.ts"], {
 relay(server, "api   ", PURPLE);
 relay(client, "vite  ", CYAN);
 
-console.log(`\n${DIM}  API  → http://localhost:3000${RESET}`);
+console.log(`\n${DIM}  API  → http://localhost:3500${RESET}`);
 console.log(`${DIM}  App  → http://localhost:5173${RESET}\n`);
 
 // Keep alive; exit when both processes exit
