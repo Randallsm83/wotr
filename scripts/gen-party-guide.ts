@@ -3,6 +3,7 @@
  * Run: bun run scripts/gen-party-guide.ts
  */
 import { parseSave, listSaves } from "../src/server/services/save-parser.ts";
+import type { CharacterData } from "../src/server/models/types.ts";
 import { analyzeComposition } from "../src/server/services/party-builder.ts";
 import { getBuilds } from "../src/server/services/build-store.ts";
 import { FEAT_ANALYSIS, LVL_RECS } from "../src/server/services/build-guide.ts";
@@ -83,7 +84,7 @@ function roleBar(label: string, val: number, key: string): string {
     </div>`;
 }
 
-function charCard(c: (typeof data.characters)[0]): string {
+function charCard(c: CharacterData): string {
   const roleProfile = composition.characters.find(r => r.characterId === c.uniqueId);
   const rec = LVL_RECS[c.name];
   const status = c.stats ? hpStatus(c.stats.hp, c.stats.hpMax) : "ok";
