@@ -8,7 +8,7 @@ import { isIndexed } from "./services/blueprint-db.ts";
 import path from "path";
 import fs from "fs";
 
-const PORT = parseInt(process.env.PORT ?? "3000");
+const PORT = parseInt(process.env.PORT ?? "3500");
 const DIST = path.join(import.meta.dir, "../../dist/client");
 
 const app = new Hono();
@@ -38,8 +38,13 @@ const MIME: Record<string, string> = {
 function serveFile(filePath: string): Response {
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME[ext] ?? "application/octet-stream";
+  // HTML: never cache (ensures browser picks up new hashed asset filenames after rebuild).
+  // Hashed assets (JS/CSS with content hash in filename): cache aggressively.
+  const cacheControl = ext === ".html"
+    ? "no-cache, no-store, must-revalidate"
+    : "public, max-age=31536000, immutable";
   return new Response(Bun.file(filePath), {
-    headers: { "Content-Type": mime },
+    headers: { "Content-Type": mime, "Cache-Control": cacheControl },
   });
 }
 

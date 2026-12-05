@@ -113,12 +113,12 @@ app.get("/bubbles", async (c) => {
   };
 
   // Group suggestions for missing buffs — adapted per active mod
-  // B2TL groups: Quick / Important / Long
+  // B2TL groups: Quick / Important / Normal
   // BubbleBuffs:  Short  / Normal   / Long
   const isB2TL = activeMod === "BuffIt2TheLimit";
   const G_QUICK     = isB2TL ? "Quick"     : "Short";
   const G_IMPORTANT = isB2TL ? "Important" : "Normal";
-  const G_LONG      = isB2TL ? "Long"      : "Long";
+  const G_LONG      = isB2TL ? "Normal"    : "Long";
 
   const BB_GROUP: Record<string, string> = {
     haste: G_QUICK, prayer: G_QUICK,
@@ -290,6 +290,7 @@ app.get("/bubbles", async (c) => {
   return c.json({
     configured: true,
     gameId: bbConfig.gameId,
+    mod: bbConfig.mod,
     verboseCasting: bbConfig.verboseCasting,
     allowInCombat: bbConfig.allowInCombat,
     buffs: bbConfig.buffs.map((b) => ({
@@ -373,7 +374,7 @@ app.get("/party-builder", async (c) => {
   return c.json(composition);
 });
 
-/** POST /api/bubbles/regroup — reclassify all existing B2TL buffs into correct Quick/Important/Long groups */
+/** POST /api/bubbles/regroup — reclassify all existing B2TL buffs into correct Quick/Important/Normal groups */
 app.post("/bubbles/regroup", async (c) => {
   const savePath  = c.req.query("save");
   const partyData = await parseSave(savePath);
@@ -396,21 +397,20 @@ app.post("/bubbles/regroup", async (c) => {
   const gameId: string = header.GameId ?? "";
   if (!gameId) return c.json({ error: "GameId missing from save header" }, 500);
 
-  // Same heuristic used for missing-buff suggestions
-  const isB2TL = true;
+  // B2TL groups: Quick (1), Important (2), Normal (3). InGroup=0 = unassigned default.
   const G_QUICK     = "Quick";
   const G_IMPORTANT = "Important";
-  const G_LONG      = "Long";
+  const G_NORMAL    = "Normal";
 
   const BB_GROUP: Record<string, string> = {
     haste: G_QUICK, prayer: G_QUICK,
     bless: G_IMPORTANT, protection: G_IMPORTANT, communal: G_IMPORTANT,
     guidance: G_IMPORTANT, resistance: G_IMPORTANT, virtue: G_IMPORTANT,
     unbreakableheart: G_IMPORTANT, aid: G_IMPORTANT, divinefavor: G_IMPORTANT, magicfang: G_IMPORTANT,
-    goodhope: G_LONG, heroism: G_LONG, magicweapon: G_LONG, magearmor: G_LONG, divinepower: G_LONG,
-    blur: G_LONG, mirrorimage: G_LONG, displacement: G_LONG, stoneskin: G_LONG, barkskin: G_LONG,
-    bull: G_LONG, bear: G_LONG, cat: G_LONG, eagle: G_LONG, fox: G_LONG, owl: G_LONG,
-    removefear: G_LONG, freedom: G_LONG, longstrider: G_LONG, feather: G_LONG,
+    goodhope: G_NORMAL, heroism: G_NORMAL, magicweapon: G_NORMAL, magearmor: G_NORMAL, divinepower: G_NORMAL,
+    blur: G_NORMAL, mirrorimage: G_NORMAL, displacement: G_NORMAL, stoneskin: G_NORMAL, barkskin: G_NORMAL,
+    bull: G_NORMAL, bear: G_NORMAL, cat: G_NORMAL, eagle: G_NORMAL, fox: G_NORMAL, owl: G_NORMAL,
+    removefear: G_NORMAL, freedom: G_NORMAL, longstrider: G_NORMAL, feather: G_NORMAL,
   };
 
   function heuristic(clean: string): string {
@@ -420,7 +420,7 @@ app.post("/bubbles/regroup", async (c) => {
     return G_IMPORTANT; // default: Important
   }
 
-  const groupMap: Record<string, number> = { Normal: 0, Quick: 1, Important: 2, Long: 3 };
+  const groupMap: Record<string, number> = { Unassigned: 0, Quick: 1, Important: 2, Normal: 3 };
 
   const result = regroupBuffs(gameId, partyData.meta.mods, groupMap, heuristic);
   return c.json(result);

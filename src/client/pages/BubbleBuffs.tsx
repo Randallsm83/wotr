@@ -35,6 +35,7 @@ interface BbData {
   configured: boolean;
   message?: string;
   gameId?: string;
+  mod?: "BuffIt2TheLimit" | "BubbleBuffs";
   verboseCasting?: boolean;
   allowInCombat?: boolean;
   buffs?: BbBuff[];
@@ -44,12 +45,13 @@ interface BbData {
 
 const GROUP_COLOR: Record<string, string> = {
   // B2TL groups
-  Quick:     "text-yellow",
-  Important: "text-purple",
-  Long:      "text-green",
+  Quick:      "text-yellow",
+  Important:  "text-purple",
+  Normal:     "text-green",   // B2TL third group (situational)
+  Unassigned: "text-orange",  // InGroup=0 — not yet assigned, auto-fix failed
   // BubbleBuffs legacy groups
-  Short:     "text-yellow",
-  Normal:    "text-cyan",
+  Short:      "text-yellow",
+  Long:       "text-green",
 };
 
 export default function BubbleBuffs() {
@@ -58,15 +60,32 @@ export default function BubbleBuffs() {
   const [regrouping, setRegrouping] = useState(false);
   const [regroupResult, setRegroupResult] = useState<string | null>(null);
 
-  function loadData() {
+  async function loadData(autofix = false) {
     setLoading(true);
-    fetch("/api/bubbles")
-      .then((r) => r.json())
-      .then(setData)
-      .finally(() => setLoading(false));
+    try {
+      const r = await fetch("/api/bubbles");
+      const d: BbData = await r.json();
+
+      // Auto-fix buffs stuck at InGroup=0 (Unassigned). B2TL initialises every
+      // newly discovered spell at InGroup=0 on game load; silently regroup them.
+      if (autofix && d.configured && d.buffs) {
+        const unassignedCount = d.buffs.filter((b) => !b.blacklisted && b.groupLabel === "Unassigned").length;
+        if (unassignedCount > 0) {
+          await fetch("/api/bubbles/regroup", { method: "POST" });
+          const r2 = await fetch("/api/bubbles");
+          const d2: BbData = await r2.json();
+          setData(d2);
+          return;
+        }
+      }
+
+      setData(d);
+    } finally {
+      setLoading(false);
+    }
   }
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { loadData(true); }, []);
 
   async function fixGroups() {
     setRegrouping(true);
@@ -110,8 +129,8 @@ export default function BubbleBuffs() {
     return acc;
   }, {});
 
-  const normalCount = byGroup["Normal"]?.length ?? 0;
-  const hasGroupIssue = normalCount > 5; // most buffs in the default "Normal" group
+  const unassignedCount = byGroup["Unassigned"]?.length ?? 0;
+  const hasGroupIssue = unassignedCount > 0; // shown only if auto-fix failed
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -145,14 +164,14 @@ export default function BubbleBuffs() {
           label="✦ Get AI Buff Guide"
           prompt={[
             "Give me a prioritised Buff It 2 The Limit (B2TL) setup guide for my current party.",
-            "B2TL has 3 groups: Quick (cast every fight — haste, prayer), Important (standard prebuffs — bless, protection), Long (situational/long-duration — heroism, stoneskin, barkskin).",
+            "B2TL has 3 groups: Quick (cast every fight — haste, prayer), Important (standard prebuffs — bless, protection), Normal (situational/long-duration — heroism, stoneskin, barkskin).",
             active.length > 0
-              ? `Currently configured (${active.length} buffs, most in the default Normal group): ${active.slice(0, 10).map((b) => b.spellName).join(", ")}.`
+              ? `Currently configured (${active.length} buffs): ${active.slice(0, 10).map((b) => b.spellName).join(", ")}.`
               : "Nothing configured yet.",
             missing.length > 0
               ? `Not yet in B2TL (${missing.length}): ${missing.slice(0, 12).map((b) => b.name).join(", ")}.`
               : "",
-            "For each configured and missing buff: which B2TL group (Quick/Important/Long) should it go in, who should cast it, and who should receive it?",
+            "For each configured and missing buff: which B2TL group (Quick/Important/Normal) should it go in, who should cast it, and who should receive it?",
           ].filter(Boolean).join(" ")}
         />
       </div>
@@ -168,7 +187,7 @@ export default function BubbleBuffs() {
         };
         const GROUP_COLOR: Record<string, string> = {
           Quick: "text-yellow", Short: "text-yellow",
-          Important: "text-purple", Normal: "text-cyan", Long: "text-green",
+          Important: "text-purple", Normal: "text-green", Long: "text-green",
         };
 
         function BuffRow({ s }: { s: MissingBuff }) {
@@ -265,7 +284,7 @@ export default function BubbleBuffs() {
       {hasGroupIssue && (
         <div className="card border-orange/40 space-y-2">
           <div className="flex items-center justify-between gap-3">
-            <div className="text-orange text-sm font-semibold">⚠ {normalCount} buffs are in the default Normal group</div>
+            <div className="text-orange text-sm font-semibold">⚠ {unassignedCount} buffs not yet assigned to a group</div>
             <button
               onClick={fixGroups}
               disabled={regrouping}
@@ -277,8 +296,8 @@ export default function BubbleBuffs() {
           <div className="text-text-muted text-xs leading-relaxed">
             B2TL has three cast buttons — <span className="text-yellow font-semibold">Quick</span> (every fight: haste, prayer),
             {" "}<span className="text-purple font-semibold">Important</span> (standard prebuffs: bless, protection),
-            {" "}<span className="text-green font-semibold">Long</span> (situational: heroism, stoneskin, barkskin).
-            Click <strong>Fix Groups</strong> to automatically reassign all {normalCount} buffs.
+            {" "}<span className="text-green font-semibold">Normal</span> (situational: heroism, stoneskin, barkskin).
+            Click <strong>Fix Groups</strong> to automatically reassign all {unassignedCount} buffs.
           </div>
           {regroupResult && (
             <div className={`text-xs font-semibold ${regroupResult.startsWith("✓") ? "text-green" : "text-red"}`}>
@@ -295,14 +314,16 @@ export default function BubbleBuffs() {
         </div>
       )}
 
-      {/* Configured buffs by group — auto-detected from config (B2TL: Quick/Important/Long; BB: Short/Normal/Long) */}
-      {["Quick","Short","Important","Normal","Long"].filter(g => byGroup[g]).map(groupName => {
+      {/* Configured buffs by group — auto-detected from config (B2TL: Quick/Important/Normal; BB: Short/Normal/Long) */}
+      {["Quick","Short","Important","Normal","Long","Unassigned"].filter(g => byGroup[g]).map(groupName => {
+        const isB2TL = data.mod === "BuffIt2TheLimit";
         const GROUP_DESC: Record<string, string> = {
-          Quick:     "Rounds/level — cast right before each fight",
-          Short:     "Rounds/level — cast right before each fight",
-          Important: "Must-cast prebuffs — cast before every encounter",
-          Normal:    "Standard prebuffs — cast before every encounter",
-          Long:      "Situational buffs — cast as needed",
+          Quick:      "Rounds/level — cast right before each fight",
+          Short:      "Rounds/level — cast right before each fight",
+          Important:  "Must-cast prebuffs — cast before every encounter",
+          Normal:     isB2TL ? "Situational buffs — cast as needed" : "Standard prebuffs — cast before every encounter",
+          Long:       "Situational buffs — cast as needed",
+          Unassigned: "Not yet assigned — click Fix Groups",
         };
         const buffs = byGroup[groupName];
         return (
