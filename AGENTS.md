@@ -9,7 +9,8 @@ Pathfinder: Wrath of the Righteous companion web app. Reads the game's `.zks` sa
 - Spell planner and party analysis
 - Party Builder — role composition scoring and gap analysis
 - Build Planner — per-character AI build analysis, role auto-detection, mythic path detection
-- BubbleBuffs mod integration — config read/write, missing buff detection, AI buff guide
+- Field Guide — curated issues, synergies and per-character recommendations (`GET /api/build-guide`)
+- BubbleBuffs / BuffIt2TheLimit mod integration — config read/write, missing buff detection, AI buff guide
 - AI Advisor (Claude Sonnet with full party context, AoN search tools, companion build meta)
 
 ## Knowledge sources (for AI system prompt and build advice)
@@ -60,16 +61,17 @@ The companion build meta, mythic synergies, unlock requirements, and critical de
 
 ## Key technologies
 - **Runtime**: Bun (all scripts use `bun:sqlite`, `Bun.spawn`, etc. — no Node)
-- **Backend**: Hono v4 (lightweight HTTP framework), runs on port 3000
+- **Backend**: Hono v4 (lightweight HTTP framework), runs on port 3500 by default (`PORT` env var overrides)
 - **Frontend**: React 19 + Vite, Tailwind CSS (custom spaceduck theme), served from `src/client/`
 - **AI**: `@anthropic-ai/sdk` with an agentic tool-call loop (max 8 iterations, tools: `search_rules`, `fetch_rule_page`)
-- **Database**: `bun:sqlite` — `data/blueprints.db` is a pre-built SQLite index of game blueprint GUIDs
+- **Database**: `bun:sqlite` — `data/blueprints.db` is a SQLite index of game blueprint GUIDs, built locally by `bun run index` (gitignored, not committed)
 - **Save parsing**: `fflate` — `.zks` save files are zip archives containing `header.json`, `party.json`, etc.
 
 ## Setup
-1. Copy `.env.example` → `.env` and fill in `ANTHROPIC_API_KEY`
-2. Set `WOTR_GAME_DIR` if not at the default Steam path (`A:\SteamGames\...`)
-3. Run the one-time blueprint indexer (requires game files):
+1. `bun install`
+2. Copy `.env.example` → `.env` and fill in `ANTHROPIC_API_KEY`
+3. Set `WOTR_GAME_DIR` if not at the default Steam path (`A:\SteamGames\...`). Optional `WOTR_SAVES_DIR` (saves directory; the default is a Windows `%USERPROFILE%\AppData\LocalLow\...` path) and `PORT` (API port) are documented in `.env.example`
+4. Run the one-time blueprint indexer (requires game files):
    ```
    bun run index
    ```
@@ -77,25 +79,27 @@ The companion build meta, mythic synergies, unlock requirements, and critical de
 ## Commands
 | Command | What it does |
 |---|---|
-| `bun run dev:all` | Start API (port 3000) + Vite (port 5173) together — preferred for development |
+| `bun run dev:all` | Start API (port 3500) + Vite (port 5173) together — preferred for development |
 | `bun run dev` | API server only, with `--watch` |
 | `bun run dev:client` | Vite dev server only |
 | `bun run index` | One-time: build `data/blueprints.db` from game's `blueprints.zip` and Mods |
 | `bun run build:client` | Vite production build → `dist/client/` |
 | `bun run start` | Production server (serves built client + API) |
 
+`bun run scripts/gen-party-guide.ts` (no `package.json` script) writes `party-guide.html` at the repo root (gitignored) from the current save, using data from `services/build-guide.ts`.
+
 There are no tests.
 
 ## Architecture
 
 ### Dual-server dev setup
-In development, Vite (`:5173`) proxies `/api` and `/events` to the Bun server (`:3000`). In production, the Bun server serves the built client from `dist/client/` directly with SPA fallback.
+In development, Vite (`:5173`) proxies `/api` and `/events` to the Bun server (`:3500`). In production, the Bun server serves the built client from `dist/client/` directly with SPA fallback.
 
 ### Blueprint database
-`data/blueprints.db` is a SQLite index of ~250K game blueprint GUIDs (abilities, buffs, features, classes, items, etc.) built by `scripts/build-index.ts` from the game's `blueprints.zip` and mod `.jbp` files. It is **pre-built and committed** — `bun run index` only needs re-running when the game or mods change. `blueprint-db.ts` opens it read-only with a 32MB cache. All GUID resolution happens via a single bulk `lookupBlueprintsMany()` call before parsing begins.
+`data/blueprints.db` is a SQLite index of ~250K game blueprint GUIDs (abilities, buffs, features, classes, items, etc.) built by `scripts/build-index.ts` from the game's `blueprints.zip` and mod `.jbp` files. It is **gitignored, not committed** (`data/*.db`) — build it locally with `bun run index` (README.md Setup step 3) and re-run when the game or mods change; the server warns at startup when it is missing. `blueprint-db.ts` opens it read-only with a 32MB cache. All GUID resolution happens via a single bulk `lookupBlueprintsMany()` call before parsing begins.
 
 ### Save parsing flow
-`save-parser.ts` → unzips `.zks` → reads `header.json` + `party.json` → builds a **global** `$id→object` map from the entire party JSON (`buildIdMap`), resolves all JSON.NET `$ref` back-references per entity (`resolveRefsWithMap`) — this is essential because equipped items are often defined in one entity and referenced via `$ref` in another → collects all blueprint GUIDs → bulk-resolves via `lookupBlueprintsMany()` → maps to typed `PartyData`.
+`save-parser.ts` → unzips `.zks` → reads `header.json` + `party.json` (plus `header.json.ModList.json`, which becomes `meta.mods`) → builds a **global** `$id→object` map from the entire party JSON (`buildIdMap`), resolves all JSON.NET `$ref` back-references per entity (`resolveRefsWithMap`) — this is essential because equipped items are often defined in one entity and referenced via `$ref` in another → collects all blueprint GUIDs → bulk-resolves via `lookupBlueprintsMany()` → maps to typed `PartyData`.
 
 Key quirks discovered through reverse engineering:
 - `m_SelectionsByLevel` values are **arrays** `["guid"]`, not bare strings — both GUID collection and feat parsing must handle this
@@ -104,13 +108,15 @@ Key quirks discovered through reverse engineering:
 - All class GUIDs including mythic paths must be prefetched before parsing
 
 ### Live save updates (SSE)
-`file-watcher.ts` watches the saves directory for `.zks` changes (800ms debounce). `GET /events` returns an SSE `Response` from a `ReadableStream`. The server exports `idleTimeout: 255` (Bun's maximum) to keep these connections alive. The client uses `useLiveSave` hook which connects via `EventSource("/events")` and re-fetches `/api/party` + `/api/analysis` on `save-updated` events.
+`file-watcher.ts` watches the saves directory for `.zks` changes (800ms debounce). The SSE handler is `app.get("/events")` in `routes/saves.ts`, and that router is mounted at `/api`, so the server path is `GET /api/events`; it returns an SSE `Response` from a `ReadableStream` (`createSseResponse()`). The server exports `idleTimeout: 255` (Bun's maximum) to keep these connections alive. The client uses `useLiveSave` hook which connects via `EventSource("/events")` and re-fetches `/api/party` + `/api/analysis` on `save-updated` events.
+
+Known mismatch: the client and the Vite proxy use bare `/events`, which no server route answers (it falls through to the static/SPA catch-all in `src/server/index.ts`). Align the client or the route before relying on live updates.
 
 ### AI Advisor
 `routes/ai.ts` implements an agentic loop (up to 8 iterations) against `claude-sonnet-4-5`. On each iteration it calls the Anthropic API with `AON_TOOLS`, handles `tool_use` stop reason by executing `search_rules`/`fetch_rule_page` in parallel, then appends results and loops. On `end_turn`, it chunks the final text into 40-char SSE events (`{ text }`) to simulate streaming. Tool call status is sent as `{ tool, input }` events so the client can display "Searching AoN..." inline.
 
 ### BubbleBuffs integration
-`services/bubble-buffs.ts` reads and **writes** `{GAME_DIR}/Mods/BubbleBuffs/UserSettings/bubblebuff-{GameId}.json`. The `GameId` is extracted from `header.json` inside the `.zks` save. The route (`GET /api/bubbles`) classifies party spells as pre-combat buffs, scores them by priority, and diffs against the existing BubbleBuffs config to show what's missing. `POST /api/bubbles/add` calls `addBbBuff()` to append a new entry to the config file. `formatGuid()` converts 32-char hex GUIDs to UUID-with-dashes format that BubbleBuffs expects.
+`services/bubble-buffs.ts` reads and **writes** the active buff mod's config: `{GAME_DIR}/Mods/BubbleBuffs/UserSettings/bubblebuff-{GameId}.json`, or `{GAME_DIR}/Mods/BuffIt2TheLimit/UserSettings/bi2tl-{GameId}.json` when `detectBuffMod()` finds BuffIt2TheLimit in the save's mod list. The `GameId` is extracted from `header.json` inside the `.zks` save. The route (`GET /api/bubbles`) classifies party spells as pre-combat buffs, scores them by priority, and diffs against the existing BubbleBuffs config to show what's missing. `POST /api/bubbles/add` calls `addBbBuff()` to append a new entry to the config file. `POST /api/bubbles/regroup` calls `regroupBuffs()` (BuffIt2TheLimit only) to reclassify existing buffs into groups. `formatGuid()` converts 32-char hex GUIDs to UUID-with-dashes format that BubbleBuffs expects.
 
 **Do not write to BubbleBuffs config while the game is running** — the game will overwrite it on next save.
 
@@ -122,19 +128,24 @@ Key quirks discovered through reverse engineering:
 
 ## Code structure
 - `src/server/models/types.ts` — all shared TypeScript types (`PartyData`, `CharacterData`, `SpellbookData`, `Blueprint`, `PartyComposition`, `BuildProfile`, etc.)
-- `src/server/routes/saves.ts` — all non-AI endpoints, mounts at `/api`
+- `src/server/routes/saves.ts` — all non-AI endpoints, mounts at `/api` (`/status`, `/saves`, `/party`, `/analysis`, `/blueprints/search`, `/bubbles`, `/bubbles/add`, `/bubbles/regroup`, `/builds`, `PUT /builds/:characterId`, `/builds/:characterId/advice`, `/build-guide`, `/party-builder`, `/events`)
 - `src/server/routes/ai.ts` — AI chat endpoint (`POST /api/ai/chat`), contains `SYSTEM_PROMPT` with companion build meta
 - `src/server/services/save-parser.ts` — `.zks` parsing, JSON.NET `$ref` resolution, feat/equipment/mythic detection
-- `src/server/services/bubble-buffs.ts` — BubbleBuffs config read + write
+- `src/server/services/bubble-buffs.ts` — BubbleBuffs / BuffIt2TheLimit config read + write
 - `src/server/services/party-builder.ts` — role scoring engine
 - `src/server/services/build-advisor.ts` — rule-based build advice (role-keyed feat/stat checklists)
 - `src/server/services/build-store.ts` — JSON file persistence for `BuildProfile` records (`data/builds.json`)
+- `src/server/services/build-guide.ts` — curated build guide data (issues, synergies, per-character recommendations); `getBuildGuide()` backs `GET /api/build-guide`, also imported by `scripts/gen-party-guide.ts`
+- `src/server/services/party-analyzer.ts` — `analyzeParty()`, the analysis overlay behind `GET /api/analysis`
+- `src/server/services/aon-search.ts` — Archives of Nethys search + page fetch used by the AI tools
+- `src/server/services/blueprint-db.ts` — read-only access to `data/blueprints.db` (`lookupBlueprintsMany`, `searchBlueprintsByName`, `isIndexed`)
+- `src/server/services/file-watcher.ts` — saves directory watcher and `createSseResponse()`
 - `src/client/components/AiStream.tsx` — reusable inline AI streaming panel; always use `key=` prop to reset on context change
 - `src/client/hooks/useLiveSave.ts` — central data hook; all pages that need save data call this
-- `src/client/pages/` — one file per page, imported conditionally in `App.tsx`
+- `src/client/pages/` — one file per page, statically imported in `App.tsx` and rendered by the `page` state switch (`FieldGuide.tsx` reads `/api/build-guide` + `/api/party-builder`; `PartyAnalysis.tsx` and `PartyBuilder.tsx` are currently not imported anywhere)
 
 ## Path aliases
-Configured in both `tsconfig.json` and `vite.config.ts`:
+Configured in `tsconfig.json`; `vite.config.ts` aliases only `@client` and `@models`, so `@server/*` does not resolve in Vite-bundled client code:
 - `@client/*` → `src/client/*`
 - `@models/*` → `src/server/models/*`
 - `@server/*` → `src/server/*`
